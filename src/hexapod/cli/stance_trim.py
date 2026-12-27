@@ -21,12 +21,12 @@ import time
 from pathlib import Path
 
 import readchar
-import yaml
 from rich import box
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from hexapod.cli.calibrate import patch_yaml
 from hexapod.config.model import Joint, LegServoConfig
 from hexapod.kinematics.leg_ik import forward_kinematics
 from hexapod.robot.hexapod import Hexapod
@@ -38,18 +38,6 @@ STEP_SMALL = 1.0   # µs (Pfeil links/rechts)
 STEP_LARGE = 5.0   # µs (Pfeil hoch/runter)
 JOINTS = (Joint.COXA, Joint.FEMUR, Joint.TIBIA)
 JOINT_KEYS = {"c": 0, "f": 1, "t": 2}
-
-
-def _patch_yaml(config_path: Path, bus: str, channel: int, center_us: float) -> None:
-    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    for servo in raw.get("servos", []):
-        if servo.get("channel") == channel and servo.get("bus", "main") == bus:
-            servo["center_us"] = round(center_us, 1)
-            break
-    config_path.write_text(
-        yaml.dump(raw, allow_unicode=True, sort_keys=False, default_flow_style=False),
-        encoding="utf-8",
-    )
 
 
 def run_stance_trim(config: Path, simulator: bool = False, do_power_up: bool = False) -> None:
@@ -217,7 +205,7 @@ def run_stance_trim(config: Path, simulator: bool = False, do_power_up: bool = F
                     if abs(delta[sv.address]) > 0.05
                 }
                 for (b, c), newc in sorted(changed.items()):
-                    _patch_yaml(config, b, c, newc)
+                    patch_yaml(config, b, c, newc)
                 render(f"[green]✓ {len(changed)} Kanal/Kanaele gespeichert.[/green]"
                        if changed else "[yellow]Keine Aenderung.[/yellow]")
                 readchar.readkey()

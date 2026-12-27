@@ -17,6 +17,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from hexapod.config.loader import load_robot_config
+from hexapod.config.model import DEFAULT_BUS
 from hexapod.drivers.maestro import MaestroDriver
 from hexapod.drivers.simulator import SimulatorDriver
 
@@ -36,10 +37,15 @@ class ServoEntry:
     max_us: float
 
 
-def patch_yaml(config_path: Path, channel: int, center_us: float) -> None:
+def patch_yaml(config_path: Path, bus: str, channel: int, center_us: float) -> None:
+    """Schreibt center_us des Servos an (Bus, Kanal) in die robot.yaml.
+
+    Der Bus gehört zur Adresse: mit zwei Controllern kommt dieselbe
+    Kanalnummer auf beiden Körperseiten vor.
+    """
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     for servo in raw.get("servos", []):
-        if servo.get("channel") == channel:
+        if servo.get("channel") == channel and servo.get("bus", DEFAULT_BUS) == bus:
             servo["center_us"] = round(center_us, 1)
             break
     config_path.write_text(
@@ -233,7 +239,7 @@ def run_calibration(
                 f"\n[bold]Speichere {len(changed)} geänderte Wert(e) in {config}...[/bold]"
             )
             for channel, us in sorted(changed.items()):
-                patch_yaml(config, channel, us)
+                patch_yaml(config, bus, channel, us)
                 console.print(f"  Kanal {channel:2d}: center_us = {us:.1f} µs")
             console.print("\n[green]✓ Fertig.[/green]")
         else:
