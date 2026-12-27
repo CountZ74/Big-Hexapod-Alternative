@@ -113,6 +113,7 @@ function loop(t){
     const b=gp.buttons.map((x,i)=>x.pressed?i:-1).filter(i=>i>=0).join(",");
     $("mon").textContent="id: "+(gp.id||"?")+"\nmapping: "+(gp.mapping||"(raw)")+"   Achsen: "+gp.axes.length+"   Tasten: "+gp.buttons.length+"\nAchsen "+a+"\nTasten an: "+(b||"-");
   } else {
+    if(walking)failsafe();
     $("gpdot").className="dot off"; $("gpname").textContent="kein Pad"; $("connbanner").style.display="block";
   }
   requestAnimationFrame(loop);

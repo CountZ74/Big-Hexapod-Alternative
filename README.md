@@ -103,6 +103,11 @@ Voraussetzungen: Raspberry Pi im Freenove-Chassis, Mini Maestro per USB,
 Kanalzuordnung und Geometrie werden in `config/robot.yaml` konfiguriert;
 Kalibrierung über die CLI: `uv run hexapod calibrate`.
 
+**Lauf-Watchdog:** Trifft beim Laufen 1 s lang kein neuer `walk`-Befehl ein (WLAN
+weg, Browser zu, Funke aus), hält der Server von selbst an. Eigene Clients müssen
+`walk` deshalb laufend wiederholen. Die Zeit lässt sich über die
+Umgebungsvariable `HEXAPOD_WALK_TIMEOUT_S` ändern.
+
 Als Dauerbetrieb empfiehlt sich ein systemd-Dienst, der
 `python -m hexapod.server` startet (Port 8000). Der Roboter-Zustand wird über
 Server-Neustarts hinweg in `/tmp/hexapod_robot_state` gehalten; nach einem

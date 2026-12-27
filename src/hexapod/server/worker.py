@@ -49,6 +49,27 @@ logger = logging.getLogger(__name__)
 
 _JOINTS = (Joint.COXA, Joint.FEMUR, Joint.TIBIA)
 
+# Lauf-Watchdog: so lange laeuft der Roboter ohne neuen walk-Befehl weiter.
+# Alle Clients senden waehrend der Fahrt laufend (3-15 Hz); 1 s uebersteht
+# kurze WLAN-Aussetzer, stoppt aber bei Verbindungsabbruch.
+_WALK_TIMEOUT_DEFAULT_S = 1.0
+
+
+def _walk_timeout_from_env() -> float:
+    """Liest HEXAPOD_WALK_TIMEOUT_S; Ungueltiges faellt auf den Default zurueck."""
+    raw = os.environ.get("HEXAPOD_WALK_TIMEOUT_S")
+    if raw is None:
+        return _WALK_TIMEOUT_DEFAULT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not (math.isfinite(value) and value > 0.0):
+        logger.warning("HEXAPOD_WALK_TIMEOUT_S=%r ungueltig, nutze %.1f s",
+                       raw, _WALK_TIMEOUT_DEFAULT_S)
+        return _WALK_TIMEOUT_DEFAULT_S
+    return value
+
 
 class RobotWorker:
     """Besitzt die Hexapod-Instanz, pflegt Telemetrie und arbeitet Befehle ab."""
@@ -88,6 +109,8 @@ class RobotWorker:
         self._obstacle_free_dir: str | None = None
         self._obstacle_profile: dict[float, float | None] = {}
         self._walk_params: dict[str, Any] | None = None
+        self._walk_timeout = _walk_timeout_from_env()
+        self._walk_rx_t = 0.0  # Eingang des letzten walk-Befehls (monotonic)
         self._battmon = BatteryMonitor(crit_confirm=3)
         self._battery: dict[str, float | None] = {"pi": None, "servo": None}
         self._battery_state: dict[str, str] = {"pi": "absent", "servo": "absent"}
@@ -131,23 +154,30 @@ class RobotWorker:
         """Legt einen Befehl in die Queue. Gibt (id, wartende_anzahl) zurueck.
 
         Lehnt Befehle ab die im aktuellen Roboter-Zustand nicht erlaubt sind.
+        Das ist nur die schnelle Rueckmeldung an den Client: bis der Befehl an
+        die Reihe kommt, kann sich der Zustand geaendert haben. Verbindlich
+        prueft deshalb _drain_commands direkt vor der Ausfuehrung.
         """
         action = cmd.get("action", "")
         with self._lock:
-            # Pruefung und Einreihen atomar: sonst kann sich der Zustand
-            # zwischen Check und put aendern (TOCTOU).
-            state = self._robot_state
-            allowed = self._ALLOWED.get(state, set())
-            if action not in allowed:
-                raise ValueError(
-                    f"Aktion {action!r} im Zustand {state!r} nicht erlaubt. "
-                    f"Erlaubt: {sorted(allowed)}"
-                )
+            self._check_allowed(action)
             self._cmd_counter += 1
             cmd_id = self._cmd_counter
+            if action == "walk":
+                self._walk_rx_t = time.monotonic()
         cmd = {**cmd, "id": cmd_id}
         self._cmd_queue.put(cmd)
         return cmd_id, self._cmd_queue.qsize()
+
+    def _check_allowed(self, action: str) -> None:
+        """Wirft ValueError, wenn die Aktion im aktuellen Zustand verboten ist."""
+        state = self._robot_state
+        allowed = self._ALLOWED.get(state, set())
+        if action not in allowed:
+            raise ValueError(
+                f"Aktion {action!r} im Zustand {state!r} nicht erlaubt. "
+                f"Erlaubt: {sorted(allowed)}"
+            )
 
     # ---- Zustands-Persistenz ----
 
@@ -234,6 +264,7 @@ class RobotWorker:
         try:
             while not self._stop.is_set():
                 self._drain_commands()
+                self._walk_watchdog()
                 if self._motion.is_walking:
                     self._motion.step_once()
                     self._prev_walking = True
@@ -308,6 +339,9 @@ class RobotWorker:
             result = {"id": cmd.get("id"), "action": cmd.get("action"),
                       "ts": time.time(), "ok": True, "error": None}
             try:
+                # Eine lange Aktion davor (power_up, lie_down, Geste) kann den
+                # Zustand seit dem Einreihen geaendert haben.
+                self._check_allowed(str(cmd.get("action", "")))
                 self._execute(robot, cmd)
             except Exception as e:
                 result["ok"] = False
@@ -315,6 +349,22 @@ class RobotWorker:
                 logger.warning("Befehl %s fehlgeschlagen: %s", cmd, e)
             with self._lock:
                 self._last_command = result
+
+    def _walk_watchdog(self) -> None:
+        """Haelt an, wenn zu lange kein walk-Befehl mehr eingetroffen ist.
+
+        Der halt des Clients kann verloren gehen (WLAN weg, Browser zu, Funke
+        aus) -- ohne diese Grenze liefe der Roboter dann endlos weiter.
+        """
+        if self._motion is None or not self._motion.is_walking:
+            return
+        with self._lock:
+            age = time.monotonic() - self._walk_rx_t
+        if age <= self._walk_timeout:
+            return
+        logger.warning("Kein walk-Befehl seit %.1f s -- halte an.", age)
+        self._motion.halt()
+        self._set_state("standing")
 
     def _execute(self, robot: Hexapod, cmd: dict[str, Any]) -> None:
         action = cmd.get("action")
