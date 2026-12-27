@@ -88,8 +88,13 @@ im Sketch umdrehen.
 
 ## Failsafe
 
-Bleibt das CRSF-Signal länger als **0,5 s** aus (Funke aus, außer Reichweite),
-sendet das Modul automatisch `halt` — der Roboter bleibt stehen.
+Bleibt das CRSF-Signal länger als **0,5 s** aus, sendet das Modul `halt` (und
+wiederholt ihn, bis der Server antwortet) — der Roboter bleibt stehen.
+
+Hängt das Modul am 5-V-Pin der Funke, ist es beim **Ausschalten der Funke** selbst
+stromlos und kann nichts mehr senden. Dafür — und für WLAN-Abbrüche — gibt es den
+Watchdog im Server: ohne neuen `walk`-Befehl stoppt er nach 1 s von selbst
+(siehe `HEXAPOD_WALK_TIMEOUT_S` in der Haupt-README).
 
 ## Sicherheit
 

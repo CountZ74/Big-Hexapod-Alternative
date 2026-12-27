@@ -45,6 +45,9 @@ OBSTACLE_FRACTION = 0.18
 WALK_HEIGHT = 30.0
 WALK_STEPS = 16
 WALK_RATE_HZ = 45.0
+# Der Server stoppt ohne neuen walk-Befehl nach ~1 s (Watchdog). Ein
+# unveraenderter walk wird deshalb in diesem Abstand wiederholt.
+WALK_KEEPALIVE_S = 0.3
 
 
 @dataclass
@@ -351,6 +354,7 @@ def main() -> int:
     halfcycle = WALK_STEPS / WALK_RATE_HZ
     last_cam = None
     last_body = None
+    last_body_t = 0.0
     last_t = time.time()
     n = 0
     try:
@@ -380,10 +384,13 @@ def main() -> int:
                 if bpay["action"] == "walk":
                     line += f" vx={bpay['vx']:+5.1f} omega={bpay['omega_deg']:+5.1f}"
                 line += f"  {bcmd.reason}"
-                if not args.dry_run and bpay != last_body:
+                keepalive = (bpay["action"] == "walk"
+                             and now - last_body_t >= WALK_KEEPALIVE_S)
+                if not args.dry_run and (bpay != last_body or keepalive):
                     try:
                         send_command(args.pi, bpay)
                         last_body = bpay
+                        last_body_t = now
                     except Exception as e:
                         print(f"   ! body senden fehlgeschlagen: {e}", file=sys.stderr)
 

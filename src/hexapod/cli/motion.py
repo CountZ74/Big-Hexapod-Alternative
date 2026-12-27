@@ -27,12 +27,33 @@ def _run_holding(config: Path, fn: Callable[[Hexapod], None]) -> None:
 
 
 def _run_releasing(config: Path, fn: Callable[[Hexapod], None]) -> None:
-    """Führt fn(robot) aus und deaktiviert danach die Servos."""
+    """Führt fn(robot) aus und deaktiviert danach die Servos.
+
+    Abgeschaltet wird nur nach ERFOLG: bricht fn ab, steht der Roboter
+    womöglich noch und würde stromlos zusammensacken.
+    """
     robot = _open_robot(config)
+    abgesetzt = False
     try:
         fn(robot)
+        abgesetzt = True
     finally:
-        robot.close(disable=True)
+        robot.close(disable=abgesetzt)
+
+
+def _sync_or_exit(robot: Hexapod) -> None:
+    """Gleicht das Modell an die echte Servostellung an, sonst Abbruch.
+
+    Jeder CLI-Aufruf ist ein neuer Prozess: ohne den Abgleich nimmt das
+    Modell gestreckte Beine an, und die Bahnplanung startet dort.
+    """
+    if not robot.sync_state_from_hardware():
+        typer.echo(
+            "Kein Puls auf den Servokanälen — der Roboter muss stehen und "
+            "bestromt sein. Kaltstart: hexapod power-up",
+            err=True,
+        )
+        raise typer.Exit(code=1)
 
 
 def cmd_power_up(config: Path, confirm: bool) -> None:
@@ -80,6 +101,7 @@ def cmd_lie_down(config: Path) -> None:
     from hexapod.gait.posture import lie_down
 
     def _seq(robot: Hexapod) -> None:
+        _sync_or_exit(robot)
         typer.echo("Körper absenken (lie_down)...")
         lie_down(robot)
         typer.echo("Abgesetzt.")
@@ -92,6 +114,7 @@ def cmd_stance(config: Path) -> None:
     from hexapod.gait.posture import settle_to_stance
 
     def _seq(robot: Hexapod) -> None:
+        _sync_or_exit(robot)
         typer.echo("Standpose (Beine einzeln umsetzen, kein Schleifen)...")
         settle_to_stance(robot)
         typer.echo("Standpose erreicht.")
