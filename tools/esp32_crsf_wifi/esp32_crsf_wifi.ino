@@ -133,16 +133,19 @@ Preferences prefs;
 String robotUrl = "http://hexapod.local:8000";
 WiFiClient wifiClient;
 
-void sendCmd(const String& json) {
-  if (WiFi.status() != WL_CONNECTED) return;
+// true, wenn der Server geantwortet hat (auch mit Ablehnung)
+bool sendCmd(const String& json) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  bool answered = false;
   HTTPClient http;
   http.setConnectTimeout(300);
   http.setTimeout(300);
   if (http.begin(wifiClient, robotUrl + "/command")) {
     http.addHeader("Content-Type", "application/json");
-    http.POST(json);
+    answered = http.POST(json) > 0;
     http.end();
   }
+  return answered;
 }
 
 // ----------------------------- Status-LED ---------------------------------
@@ -185,13 +188,14 @@ void loop() {
   feedCrsf();
   uint32_t now = millis();
 
-  // Failsafe: kein CRSF-Signal -> Halt
-  if (walking && lastFrameMs && now - lastFrameMs > 500) {
-    sendCmd("{\"action\":\"halt\"}"); walking = false;
-  }
+  // Failsafe: kein CRSF-Signal -> Halt. Die letzten Kanalwerte verwerfen, sonst
+  // wuerde unten sofort wieder ein walk mit den alten Knueppeln gesendet.
+  // Kommt der halt nicht an, bleibt walking true -> naechster Versuch.
+  if (haveChannels && now - lastFrameMs > 500) haveChannels = false;
+  if (walking && !haveChannels) walking = !sendCmd("{\"action\":\"halt\"}");
 
   // Status-LED: kein WLAN=schnell blinken, kein CRSF=langsam, beides ok=an
-  bool link = haveChannels && (now - lastFrameMs < 500);
+  bool link = haveChannels;
   if (WiFi.status() != WL_CONNECTED) led((now / 120) % 2);
   else if (!link)                    led((now / 500) % 2);
   else                               led(true);
@@ -200,7 +204,7 @@ void loop() {
   lastSendMs = now;
 
   // --- Not-Halt-Schalter ---
-  if (swOn(CH_HALT)) { sendCmd("{\"action\":\"halt\"}"); walking = false; }
+  if (swOn(CH_HALT)) walking = !sendCmd("{\"action\":\"halt\"}");
 
   // --- Gangart-Schalter ---
   if (CH_GAIT >= 0) {
@@ -224,7 +228,7 @@ void loop() {
     roll = applyv(chn(CH_VY), INV_VY, DEAD) * ROLL_MAX;
     pitch = applyv(chn(CH_VX), INV_VX, DEAD) * PITCH_MAX;
     yaw = applyv(chn(CH_OMEGA), INV_OMEGA, DEAD) * YAW_MAX;
-    if (walking) { sendCmd("{\"action\":\"halt\"}"); walking = false; }
+    if (walking) walking = !sendCmd("{\"action\":\"halt\"}");
   } else {
     // Bewegungs-Modus: Sticks -> walk
     float vx = applyv(chn(CH_VX), INV_VX, DEAD) * VX_MAX;
@@ -239,7 +243,7 @@ void loop() {
         r2(vx), r2(vy), r2(om), r2(height));
       sendCmd(buf); walking = true;
     } else if (walking) {
-      sendCmd("{\"action\":\"halt\"}"); walking = false;
+      walking = !sendCmd("{\"action\":\"halt\"}");
     }
   }
 

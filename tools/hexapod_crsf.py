@@ -75,9 +75,13 @@ def main():
 
     ser = serial.Serial(args.port, args.baud, timeout=0.01)
     sess = requests.Session()
-    def send(cmd):
-        try: sess.post(args.host + "/command", json=cmd, timeout=0.4)
-        except Exception: pass
+    def send(cmd) -> bool:
+        """True, wenn der Server geantwortet hat (auch mit Ablehnung)."""
+        try:
+            sess.post(args.host + "/command", json=cmd, timeout=0.4)
+            return True
+        except Exception:
+            return False
 
     buf = bytearray(); latest = None
     last_send = 0.0; last_frame = 0.0
@@ -99,9 +103,12 @@ def main():
                 else:
                     buf.pop(0)
         now = time.time()
-        # Failsafe: kein Signal -> Halt
-        if walking and last_frame and now - last_frame > 0.5:
-            send({"action": "halt"}); walking = False
+        # Failsafe: kein Signal -> Halt. Die letzten Kanalwerte verwerfen, sonst
+        # wuerde unten sofort wieder ein walk mit den alten Knueppeln gesendet.
+        # Kommt der halt nicht an, bleibt walking True -> naechster Versuch.
+        if last_frame and now - last_frame > 0.5:
+            latest = None
+            if walking: walking = not send({"action": "halt"})
         if not latest or now - last_send < 1.0 / args.rate:
             if not data: time.sleep(0.002)
             continue
@@ -111,7 +118,7 @@ def main():
             print("  ".join(f"{i}:{norm(v):+.2f}" for i, v in enumerate(chs)))
             continue
         if CH_HALT >= 0 and sw_on(chs, CH_HALT):
-            send({"action": "halt"}); walking = False
+            walking = not send({"action": "halt"})
         if CH_GAIT >= 0:
             gv = chn(chs, CH_GAIT)
             gi = max(0, min(len(GAITS) - 1, round((gv + 1) / 2 * (len(GAITS) - 1))))
@@ -124,7 +131,7 @@ def main():
             roll = applyv(chn(chs, CH_VY), INV_VY) * ROLL_MAX
             pitch = applyv(chn(chs, CH_VX), INV_VX) * PITCH_MAX
             yaw = applyv(chn(chs, CH_OMEGA), INV_OMEGA) * YAW_MAX
-            if walking: send({"action": "halt"}); walking = False
+            if walking: walking = not send({"action": "halt"})
         else:
             roll = pitch = yaw = 0.0
             vx = applyv(chn(chs, CH_VX), INV_VX) * VX_MAX
@@ -135,7 +142,7 @@ def main():
                 send({"action": "walk", "vx": r2(vx), "vy": r2(vy), "omega_deg": r2(om),
                       "height": r2(height), "steps": 30, "rate_hz": 40}); walking = True
             elif walking:
-                send({"action": "halt"}); walking = False
+                walking = not send({"action": "halt"})
         key = f"{r2(roll)},{r2(pitch)},{r2(yaw)},{r2(tx)},{r2(ty)},{r2(tz)}"
         if key != last_pose:
             send({"action": "pose", "roll_deg": r2(roll), "pitch_deg": r2(pitch),
